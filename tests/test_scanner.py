@@ -327,6 +327,40 @@ class TestLoopResilience:
         assert not s.is_running
         assert "OSError: demo" in [m for m, f in events if f][0]
 
+    def test_license_expiring_mid_session_stops_the_scanner(self, make_scanner, monkeypatch):
+        """Giấy phép hết hạn / bị thu hồi lúc đang quét: vòng quét tự kiểm tra lại và dừng, không chờ tới lần Bắt đầu kế tiếp."""
+        monkeypatch.setattr(sc, "LICENSE_RECHECK_S", 0.05)
+        events = []
+        s = make_scanner(on_error=lambda m, f: events.append((m, f)))
+        s.start()
+        assert s.is_running
+
+        def expired():
+            raise sc.license_check.LicenseError("Giấy phép đã hết hạn.")
+
+        monkeypatch.setattr(sc.license_check, "require_active", expired)
+        assert wait_until(lambda: any(f for _, f in events))
+        assert not s.is_running
+        assert "giấy phép không còn hiệu lực" in [m for m, f in events if f][0]
+
+    def test_scanner_stops_right_when_the_license_runs_out(self, make_scanner, monkeypatch):
+        """Đúng lúc quá hạn dùng vòng quét kiểm tra lại ngay (không đợi chu kỳ định kỳ 60 giây) và dừng."""
+        events = []
+        now = time.time()
+        monkeypatch.setattr(sc.license_check, "require_active", lambda: int(now) + 1)  # hạn còn ~1 giây
+        s = make_scanner(on_error=lambda m, f: events.append((m, f)))
+        s.start()
+        assert s.is_running
+        assert wait_until(lambda: s._license_deadline == int(now) + 1)
+
+        def expired():
+            raise sc.license_check.LicenseError("Giấy phép đã hết hạn.")
+
+        monkeypatch.setattr(sc.license_check, "require_active", expired)
+        assert sc.LICENSE_RECHECK_S >= 30  # chu kỳ định kỳ chưa thể là lý do dừng: chỉ có hạn dùng làm vòng quét kiểm tra lại
+        assert wait_until(lambda: any(f for _, f in events), timeout=4.0)
+        assert not s.is_running and "hết hạn" in [m for m, f in events if f][0]
+
     def test_error_during_shutdown_is_not_reported(self, make_scanner):
         events = []
         s = make_scanner(on_error=lambda m, f: events.append((m, f)))

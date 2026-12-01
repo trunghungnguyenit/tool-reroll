@@ -30,8 +30,11 @@ def _label(text: str, *, muted: bool = False, bold: bool = False, wrap: bool = F
 def _clear(layout) -> None:
     while layout.count():
         item = layout.takeAt(0)
-        if item is not None and item.widget() is not None:
-            item.widget().deleteLater()
+        widget = item.widget() if item is not None else None
+        if widget is not None:
+            widget.hide()  # deleteLater chỉ chạy ở vòng lặp sự kiện kế tiếp: ẩn và tách ngay để widget cũ không còn hiện hay bị findChildren thấy
+            widget.setParent(None)
+            widget.deleteLater()
 
 
 class ChampionDialog(QDialog):

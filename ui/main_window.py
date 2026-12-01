@@ -13,6 +13,7 @@ from PySide6.QtGui import QGuiApplication, QImage, QKeySequence, QPixmap, QShort
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
+    QDialog,
     QFileDialog,
     QFrame,
     QGridLayout,
@@ -52,6 +53,7 @@ PAGE_CHAMPIONS, PAGE_SHOP, PAGE_RUN = 0, 1, 2
 STEP_TO_PAGE = {ctl.STEP_CHAMPIONS: PAGE_CHAMPIONS, ctl.STEP_REGION: PAGE_SHOP, ctl.STEP_CLICKS: PAGE_SHOP,
                 ctl.STEP_SETTINGS: PAGE_RUN, ctl.STEP_OCR: PAGE_RUN}
 MAX_LOG_LINES = 500
+LICENSE_WARN_DAYS = 7  # còn từng này ngày dùng hoặc ít hơn thì dòng Giấy phép đổi sang màu cảnh báo
 RIGHT_W = 340  # cột phải (bố cục rộng) mặc định; kéo thanh giữa để đổi trong khoảng RIGHT_MIN..RIGHT_MAX. Dư 12 px cho thanh cuộn dọc
 MANUAL_BOX_HEIGHT = 100  # px: ô tên gõ tay cao cỡ 4 dòng (trước đây 44 px chỉ vừa một dòng nên chữ gõ dài bị khuất)
 LOG_OPEN_H, LOG_OPEN_H_COMPACT = 120, 96
@@ -606,6 +608,10 @@ class MainWindow(QMainWindow):
         self.license_state.setWordWrap(True)
         self.license_state.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         b.addWidget(self.license_state)
+        self.license_key_btn = small_button("Nhập Key gia hạn", "Dán Key gia hạn nhận từ người bán")
+        self.license_key_btn.setObjectName("license_key")
+        self.license_key_btn.clicked.connect(self._enter_license_key)
+        b.addWidget(self.license_key_btn, 0, Qt.AlignmentFlag.AlignLeft)
         self._refresh_license()
         self.adv_body.setVisible(False)
         lay.addWidget(self.adv_body)
@@ -1228,10 +1234,32 @@ class MainWindow(QMainWindow):
         if info["ok"]:
             text = f"✓ Đã kích hoạt cho máy này · Key ID {info['key_id']}" + (f" · kích hoạt {info['activated']}" if info["activated"] else "")
             tone = "ok"
+            if info.get("days_left") is not None:
+                text += f" · còn {info['days_left']} ngày (hết hạn {info['expires']})"
+                if info["days_left"] <= LICENSE_WARN_DAYS:
+                    tone = "warn"
         else:
             text, tone = f"✗ Giấy phép không hợp lệ: {info['reason']}", "fail"
         self.license_state.setText(text)
         self.license_state.setStyleSheet(f"color: {theme.tone_color(self.palette_, tone)};")
+
+    def _enter_license_key(self):
+        """Dán Key gia hạn / Key thu hồi ngay trong app (không cần thoát): cùng hộp thoại với lúc kích hoạt, cộng dồn số ngày."""
+        from core import license as lic
+        from ui.license_dialog import LicenseDialog
+
+        try:
+            code = lic.machine_code()
+        except lic.LicenseError as e:
+            QMessageBox.critical(self, APP_TITLE, str(e))
+            return
+        dialog = LicenseDialog(code, lic.activate, parent=self, title="Nhập Key gia hạn", cancel_text="Đóng", window_title="Nhập Key gia hạn",
+                               intro="Dán Key gia hạn nhận từ người bán. Số ngày của Key được cộng thêm vào hạn dùng hiện có.")
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        self.c.license_changed()  # Key thu hồi: dừng quét đang chạy ngay, không chờ vòng kiểm tra định kỳ
+        self._refresh_license()
+        self.c.log("Đã nhập Key mới. " + (self.license_state.text() if hasattr(self, "license_state") else ""))
 
     def _toggle_advanced(self, on: bool):
         if on:

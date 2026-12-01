@@ -443,6 +443,27 @@ class TestFinishStart:
 
 
 class TestToggleAndErrors:
+    def test_license_revoked_while_running_stops_the_scan_at_once(self, c, ev, monkeypatch):
+        """Nhập Key thu hồi lúc đang quét: dừng ngay (không chờ vòng kiểm tra định kỳ), có thông báo lý do."""
+        c._finish_start(plan(), {}, OK_OCR)
+        scanner = c.scanner
+
+        def revoked():
+            raise ctl.license_check.LicenseError("Giấy phép trên máy này đã bị thu hồi.")
+
+        monkeypatch.setattr(ctl.license_check, "require_active", revoked)
+        c.license_changed()
+        assert not scanner.is_running and c.scanner is None and not c.running
+        assert "thu hồi" in ev.logs() and ev.last("running_changed") == {"running": False}
+        assert ev.last("dialog")["title"] == "Giấy phép không còn hiệu lực"
+
+    def test_license_changed_keeps_scanning_when_still_valid_or_idle(self, c, ev, monkeypatch):
+        monkeypatch.setattr(ctl.license_check, "require_active", lambda: None)
+        c.license_changed()  # chưa quét: không làm gì
+        c._finish_start(plan(), {}, OK_OCR)
+        c.license_changed()  # còn hợp lệ (vd. vừa gia hạn): tiếp tục quét
+        assert c.running and not ev.of("dialog")
+
     def test_toggle_stops_running_scanner(self, c, ev):
         c._finish_start(plan(), {}, OK_OCR)
         scanner = c.scanner
@@ -936,6 +957,33 @@ class TestLicenseSummary:
         monkeypatch.setattr(ctl.license_check, "check_installed", lambda *a: lic.Status(False, "Giấy phép bị hỏng"))
         s = make().license_summary()
         assert not s["ok"] and s["reason"] == "Giấy phép bị hỏng" and s["key_id"] == ""
+
+    def test_timed_license_reports_expiry_and_days_left(self, make, monkeypatch):
+        import time as _time
+
+        from core import license as lic
+
+        expires = int(_time.time() + 10 * 86400 - 60)  # còn 9 ngày 23 giờ 59 phút → làm tròn lên 10 ngày
+        info = lic.KeyInfo(machine=b"\0" * 16, issued_at=1, expires_at=2, key_id="abc", version=2, days=30)
+        monkeypatch.setattr(ctl.license_check, "check_installed", lambda *a: lic.Status(True, info=info, expires_at=expires))
+        s = make().license_summary()
+        assert s["ok"] and s["days_left"] == 10 and s["expires"] == datetime.fromtimestamp(expires).strftime("%d/%m/%Y") and not s["expired"]
+
+    def test_perpetual_license_has_no_expiry(self, make, monkeypatch):
+        from core import license as lic
+
+        info = lic.KeyInfo(machine=b"\0" * 16, issued_at=1, expires_at=2, key_id="abc")
+        monkeypatch.setattr(ctl.license_check, "check_installed", lambda *a: lic.Status(True, info=info))
+        s = make().license_summary()
+        assert s["days_left"] is None and s["expires"] == "" and not s["expired"]
+
+    def test_expired_license_reports_zero_days_and_reason(self, make, monkeypatch):
+        from core import license as lic
+
+        monkeypatch.setattr(ctl.license_check, "check_installed",
+                            lambda *a: lic.Status(False, "Giấy phép đã hết hạn ngày 01/01/2027.", expires_at=1_700_000_000, expired=True))
+        s = make().license_summary()
+        assert not s["ok"] and s["expired"] and s["days_left"] == 0 and "hết hạn" in s["reason"]
 
     def test_summary_has_no_machine_code_and_never_reads_it(self, make, monkeypatch):
         """Mã máy không còn hiện ở Nâng cao nên tóm tắt không đọc định danh máy (không thêm đường lỗi, không tốn thời gian)."""

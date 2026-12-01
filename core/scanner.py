@@ -91,6 +91,7 @@ CARD_DETECT_EVERY_S = 0.5  # chưa tìm được vị trí 5 thẻ trong khung: 
 FOREGROUND_SETTLE_S = 0.35  # game vừa lên trước (Alt-Tab, hiệu ứng toàn màn hình): chờ chừng này rồi mới click. Click ngay lúc cửa
 # sổ còn đang kích hoạt thường bị game bỏ qua (Nhật ký: "đã click" mà thẻ vẫn còn)
 MAX_LATENCY_SAMPLES = 2000
+LICENSE_RECHECK_S = 60.0  # kiểm tra lại giấy phép (hết hạn / bị thu hồi lúc đang quét) chừng này giây một lần
 GRAB_FAIL_LIMIT_S = 5.0  # chụp màn hình lỗi liên tục quá lâu (vd: UAC/khóa máy kéo dài) thì dừng hẳn
 
 # --- Chống mua nhầm + chẩn đoán ---
@@ -294,6 +295,7 @@ class ShopScanner:
         self.on_stats = on_stats  # on_stats({avg_ms, max_ms, count}): chu kỳ thực của vòng quét, mỗi giây 1 lần
 
         self._running = False
+        self._license_deadline: int | None = None  # hạn dùng giấy phép (giây Unix): quá mốc này vòng quét tự kiểm tra lại và dừng đúng lúc
         self._thread: threading.Thread | None = None
         self._sct = mss.MSS()  # mss.mss() đã deprecated từ mss 10.2.0
         self._last_grab_error = ""
@@ -425,7 +427,7 @@ class ShopScanner:
         if self._running:
             return
         try:
-            license_check.require_active()
+            self._license_deadline = license_check.require_active()
         except license_check.LicenseError as e:
             if self.on_status:
                 self.on_status(f"Cần Key xác thực: {e}")
@@ -1459,9 +1461,18 @@ class ShopScanner:
         errors = 0
         grab_fail_since: float | None = None
         prev_start: float | None = None
+        next_license_check = self._perf() + LICENSE_RECHECK_S
 
         while self._running:
             t0 = self._perf()
+            deadline = self._license_deadline
+            if t0 >= next_license_check or (deadline is not None and time.time() > deadline):  # định kỳ, và đúng lúc quá hạn dùng
+                next_license_check = t0 + LICENSE_RECHECK_S
+                try:
+                    self._license_deadline = license_check.require_active()  # gia hạn giữa phiên thì hạn mới có hiệu lực ngay
+                except license_check.LicenseError as e:
+                    self._report_error(f"Đã dừng: giấy phép không còn hiệu lực. {e}", fatal=True)
+                    return
 
             try:
                 grabbed = self._scan_once(cooldown)

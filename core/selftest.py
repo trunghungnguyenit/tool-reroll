@@ -79,8 +79,11 @@ def _license_check() -> str:
 
     machine = lic.machine_hash()
     key = SigningKey.generate()
-    text = lic.issue_key(key, lic.format_machine_code(machine))
-    lic.verify_key(text, machine, bytes(key.verify_key))
+    code = lic.format_machine_code(machine)
+    info = lic.verify_key(lic.issue_key(key, code, 30), machine, bytes(key.verify_key))
+    revoke = lic.verify_key(lic.issue_revoke_key(key, code), machine, bytes(key.verify_key))
+    if info.days != 30 or revoke.kind != lic.KIND_REVOKE:
+        raise RuntimeError("Key v2 giải mã sai")
     if lic._dpapi(lic._dpapi(b"selftest", protect=True), protect=False) != b"selftest":
         raise RuntimeError("DPAPI trả dữ liệu sai")
     lic.public_key_bytes()

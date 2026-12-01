@@ -23,10 +23,12 @@ lenh_claude_new.md
 .pytest_cache/
 .ruff_cache/
 
-# Khóa riêng cấp Key: tuyệt đối không commit (công cụ cấp Key nằm ngoài repo)
+# Công cụ Admin (tft_license_admin/): mã nguồn nằm trong git, nhưng khóa riêng, sổ cấp Key, cơ sở dữ liệu khách hàng và bản sao lưu
+# thì tuyệt đối không commit (dữ liệu thật nằm ở %APPDATA%\TFT_License_Admin, ngoài repo)
 *.key
 issued.csv
-tft_license_admin/
+*.db
+tft_license_admin/README.txt
 # Báo cáo coverage
 .coverage
 htmlcov/

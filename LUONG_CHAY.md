@@ -14,15 +14,15 @@ run.bat
   └─► python main.py          ← ĐIỂM VÀO CHÍNH
 ```
 
-| File               | Vai trò                                   |
-| ------------------ | ----------------------------------------- |
-| `run.bat`          | Script Windows: cài thư viện + gọi Python |
-| `requirements.txt` | Danh sách thư viện cần cài                |
+| File               | Vai trò                                       |
+| ------------------ | --------------------------------------------- |
+| `run.bat`          | Script Windows: cài thư viện + gọi Python     |
+| `requirements.txt` | Danh sách thư viện cần cài                    |
 | `main.py`          | Điểm vào mỏng: `--selftest` hoặc mở giao diện |
 
 ---
 
-### Đóng gói exe (`build.bat`)
+### Đóng gói exe (`.\build.bat`)
 
 ```
 build.bat
@@ -79,40 +79,78 @@ ui/main_window.py → QTimer → controller.start_up()
 ```
 Người dùng mở exe (chưa kích hoạt) → hộp thoại "Cần Key xác thực" + MÃ MÁY (nút Sao chép)
    └─► gửi MÃ MÁY cho người bán
-Người bán: python keygen.py issue <MÃ MÁY>   (công cụ NẰM NGOÀI repo, giữ khóa riêng, ghi sổ issued.csv)
+Người bán: công cụ Admin (tft_license_admin/, xem mục dưới) → "Cấp Key mới": chọn khách, dán MÃ MÁY, chọn gói 30/60/90/180 ngày/1 năm
    └─► gửi KEY (chuỗi dài, chỉ cần dán) cho người dùng
-Người dùng dán KEY → activate(): chữ ký Ed25519 → đúng mã máy → chưa dùng → còn trong hạn 24h → lưu giấy phép
-   └─► %PROGRAMDATA%\TFT_Auto_Buy\license.dat (DPAPI, gắn máy) + used_keys.dat (các key_id đã dùng)
+Người dùng dán KEY → activate(): chữ ký Ed25519 → đúng mã máy → chưa dùng → còn trong HẠN NHẬP → chưa bị thu hồi → lưu giấy phép
+   └─► %PROGRAMDATA%\TFT_Auto_Buy\license.dat (DPAPI, gắn máy) + used_keys.dat (các key_id đã dùng) + revoked.dat (mốc thu hồi)
+   └─► hạn dùng = max(hạn đang có, lúc kích hoạt) + số ngày của Key  → SỐ NGÀY BẮT ĐẦU ĐẾM TỪ LÚC KÍCH HOẠT, gia hạn thì cộng dồn
 ```
 
-| Yêu cầu | Cách thực hiện |
-| ------- | -------------- |
-| Không có Key thì không dùng được | `ensure_license()` trước khi dựng cửa sổ chính; bấm Bắt đầu (`controller._validate_start`) và bật quét (`ShopScanner.start`) kiểm tra lại |
-| Key chỉ dùng cho đúng một máy | Mã máy (băm MachineGuid + serial ổ hệ thống) nằm trong phần được ký của Key |
-| Dùng một lần | key_id đã kích hoạt được ghi vào `used_keys.dat`; nhập lại cùng Key bị từ chối |
-| Hạn 24h kể cả chưa kích hoạt | `hạn nhập = lúc cấp + 24h` nằm trong phần được ký; so với giờ máy lúc kích hoạt |
-| Kích hoạt xong dùng lâu dài | Giấy phép đã lưu không xét lại hạn nhập, chỉ xét chữ ký + mã máy |
-| Chia sẻ exe / chép giấy phép sang máy khác thì không chạy | Giấy phép nằm NGOÀI exe, mã hóa DPAPI theo máy, và đối chiếu lại mã máy mỗi lần mở |
+Định dạng Key v2 (Ed25519 ký trên `{phiên bản, kiểu Key, mã máy, lúc cấp, hạn nhập, số ngày dùng, key_id}`): kiểu **kích hoạt/gia hạn** hoặc
+**thu hồi**. Khóa ký đã được đổi so với bản cũ nên Key và giấy phép v1 (ký bằng khóa cũ) không còn hợp lệ: app báo "Key này thuộc bản cũ" và khách cũ phải được cấp lại Key v2 (mã nguồn không còn đọc định dạng v1). Giới hạn của cơ chế này xem mục **Giới hạn đã chấp nhận** ngay dưới.
+
+| Yêu cầu                                                   | Cách thực hiện                                                                                                                                           |
+| --------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Không có Key thì không dùng được                          | `ensure_license()` trước khi dựng cửa sổ chính; bấm Bắt đầu (`controller._validate_start`) và bật quét (`ShopScanner.start`) kiểm tra lại                |
+| Key chỉ dùng cho đúng một máy                             | Mã máy (băm MachineGuid + serial ổ hệ thống) nằm trong phần được ký của Key                                                                              |
+| Dùng một lần                                              | key_id đã kích hoạt được ghi vào `used_keys.dat`; nhập lại cùng Key bị từ chối                                                                           |
+| Hạn NHẬP Key (24 giờ / 3 ngày / 7 ngày, admin chọn)       | `hạn nhập = lúc cấp + N giờ` nằm trong phần được ký; so với giờ máy lúc nhập, kể cả khi chưa ai kích hoạt                                                |
+| Hạn DÙNG 30/60/90/180/365 ngày hoặc tùy ý                 | Số ngày nằm trong phần được ký; `expires_at` lưu trong `license.dat`; hết hạn thì `check_installed` trả `expired` và app hiện hộp thoại nhập Key gia hạn |
+| Gia hạn cộng dồn                                          | Key gia hạn nhập trong lúc còn hạn thì cộng vào hạn hiện có; đã hết hạn thì tính từ lúc nhập (Nâng cao → **Nhập Key gia hạn…**)                          |
+| Thu hồi                                                   | Key thu hồi (kiểu 2) vô hiệu giấy phép trên máy và mọi Key cấp lúc hoặc trước nó (`revoked.dat`); chép lại `license.dat` cũ không hồi sinh được          |
+| Chỉnh lùi đồng hồ                                         | Ghi mốc giờ đã thấy (`last_seen`, tối đa mỗi giờ một lần) và ngày build exe; giờ sớm hơn thì chặn, nhập Key mới để chuẩn lại                             |
+| Chia sẻ exe / chép giấy phép sang máy khác thì không chạy | Giấy phép nằm NGOÀI exe, mã hóa DPAPI theo máy, và đối chiếu lại mã máy mỗi lần mở                                                                       |
 
 - Exe chỉ chứa **khóa công khai** (`PUBLIC_KEY_B64`): kiểm tra được chữ ký nhưng không tự tạo Key được. **Khóa riêng**
-  (`private.key`) chỉ nằm trong thư mục công cụ cấp Key của người bán, ngoài repo (`.gitignore` chặn `*.key`); mất nó là không cấp
-  được Key nữa, lộ nó là ai cũng cấp được Key.
-- Xem lại giấy phép: **Nâng cao → Giấy phép** hiện trạng thái (✓ đã kích hoạt / ✗ lý do), Key ID và giờ kích hoạt. Chỉ xem, không
-  có nút xóa/nhập lại; không bao giờ hiện chuỗi Key. **Mã máy không hiện ở đây**: chỉ hiện ở hộp thoại "Cần Key xác thực" khi
-  máy chưa có giấy phép hợp lệ (lần mở đầu, hoặc sau khi cài lại Windows thì hộp thoại tự hiện lại với Mã máy mới).
-- `--selftest` không cần máy đã kích hoạt: chỉ kiểm tra thư viện ký số, mã máy và DPAPI chạy được trong bản đóng gói.
+  (`private.key`) chỉ nằm trong dữ liệu của công cụ Admin (`%APPDATA%\TFT_License_Admin`), ngoài repo (`.gitignore` chặn `*.key`); mất nó
+  là không cấp được Key nữa, lộ nó là ai cũng cấp được Key.
+- Xem lại giấy phép: **Nâng cao → Giấy phép** hiện trạng thái (✓ đã kích hoạt / ✗ lý do), Key ID, giờ kích hoạt, và **số ngày còn lại** (đổi
+  sang màu cảnh báo khi còn ≤ 7 ngày). Không bao giờ hiện chuỗi Key. **Mã máy không hiện ở đây**: chỉ hiện ở hộp thoại nhập Key (lần mở đầu,
+  khi hết hạn, hoặc sau khi cài lại Windows).
+- **Giới hạn đã chấp nhận của giấy phép** (nơi DUY NHẤT ghi các giới hạn này; docstring `core/license.py` và README Admin chỉ dẫn về đây):
+  1. Offline nên giờ máy là nguồn thời gian duy nhất: chỉ phát hiện được một phần việc chỉnh lùi đồng hồ.
+  2. Key đã gửi không hủy được; chỉ thu hồi khi khách dán Key thu hồi.
+  3. `license.dat`, `used_keys.dat`, `revoked.dat` được bảo vệ bằng DPAPI cấp máy với hạt muối nằm trong mã nguồn và KHÔNG được ký riêng. Vì vậy
+     người rành kỹ thuật tự sửa được hạn dùng (`expires_at`), mốc giờ (`last_seen`) hay sổ Key đã dùng. Xóa riêng `used_keys.dat` thì không đủ
+     để nhập lại Key (sổ còn nằm trong `license.dat`), nhưng sửa cả `license.dat` thì được. Không thêm cơ chế che giấu vì bí mật nằm trong exe thì
+     cũng lấy ra được.
+  4. Người sửa được chính exe thì bỏ qua được mọi kiểm tra.
+  5. Đọc-sửa-ghi giấy phép được khóa giữa các luồng (RLock) và giữa các tiến trình (mutex `Global\TFT_Auto_Buy_license`, chờ tối đa 5 giây; quá
+     thì làm tiếp không khóa thay vì treo app).
+- Dừng quét khi giấy phép hết hiệu lực: nhập Key thu hồi trong app thì `controller.license_changed()` dừng quét NGAY; hết hạn thì vòng quét
+  nhớ mốc hạn (`require_active()` trả `expires_at`) và kiểm tra lại đúng lúc quá hạn; ngoài ra vẫn kiểm tra định kỳ 60 giây làm lưới an toàn
+  (lúc bị thu hồi mà không qua hộp thoại, vd. sửa file).
+- `--selftest` không cần máy đã kích hoạt: chỉ kiểm tra thư viện ký số (Key v2 kích hoạt + thu hồi), mã máy và DPAPI chạy được trong bản đóng gói.
+
+### Công cụ Admin quản lý Key — `tft_license_admin/` (exe riêng `TFT_License_Admin.exe`)
+
+Chỉ người bán dùng. Mã nguồn nằm trong git; **dữ liệu nằm ngoài repo**: `%APPDATA%\TFT_License_Admin\` (`private.key`, `admin.db`, `backups\`).
+Chi tiết cách dùng: `tft_license_admin/README.md`. Chạy `.\run_admin.bat`, đóng gói `.\build_admin.bat` (trong PowerShell phải có `.\`) → `dist\admin\TFT_License_Admin.exe` (chạy test
+trước, rồi `--selftest` trên exe vừa tạo).
+
+| File                                                   | Vai trò                                                                                                                                                           |
+| ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `store.py`                                             | SQLite: khách hàng, thiết bị (Mã máy), Key, sự kiện (lịch sử), cài đặt; giao dịch `tx()` để nhiều thay đổi cùng thành công hoặc cùng hủy                          |
+| `service.py`                                           | Luật nghiệp vụ (không Qt): cấp Key, gia hạn, cấp lại, đổi máy, thu hồi, ghi nhận trạng thái, hạn dùng ước tính, thống kê, nhập sổ cũ, xuất CSV, sao lưu           |
+| `keystore.py`, `paths.py`                              | Khóa riêng (tạo/nhập/đối chiếu với `PUBLIC_KEY_B64`), vị trí dữ liệu, tìm khóa cũ                                                                                 |
+| `main_window.py`, `pages.py`, `dialogs.py`, `style.py` | Giao diện PySide6 dùng chung bộ theme sáng/tối với app: thanh bên 5 trang (Tổng quan, Khách hàng, Key & Thiết bị, Lịch sử, Cài đặt) + nút "Cấp Key mới" luôn hiện |
+| `app.py`, `run_admin.py`, `keygen.py`                  | Điểm vào (+ `--selftest`), điểm vào đóng gói, dòng lệnh cấp Key nhanh dùng chung dữ liệu                                                                          |
+
+Quy tắc: **1 Key = 1 máy** (Mã máy nằm trong Key; mỗi Mã máy thuộc một khách; khách nhiều máy thì nhiều Key). App offline nên Admin không tự biết khách
+đã kích hoạt: trạng thái "đã giao/đã kích hoạt" do admin ghi tay, hạn dùng hiển thị là ước tính theo cùng công thức app khách dùng.
+Cấp lại / đổi máy không hủy được Key đã gửi (chỉ Key thu hồi mới có tác dụng, và chỉ khi khách dán được).
 
 ### Giao diện (thư mục `ui/`)
 
-| File                   | Vai trò                                                                                              |
-| ---------------------- | ---------------------------------------------------------------------------------------------------- |
-| `ui/main_window.py`    | Cửa sổ chính: thanh điều khiển, danh sách tướng, 'Sẵn sàng chạy?', vùng Shop, Nâng cao, Nhật ký        |
-| `ui/selected_panel.py` | Khung 'Tướng đã chọn': chip có ảnh + nút ×, tên gõ tay, Bỏ chọn hết; thu thành một dòng ở bố cục hẹp |
-| `ui/champion_view.py`  | Danh sách tướng dạng thẻ ảnh hoặc chữ gọn (model + delegate tự vẽ, gõ tìm kiếm không dựng lại widget)  |
+| File                   | Vai trò                                                                                                                                                                       |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ui/main_window.py`    | Cửa sổ chính: thanh điều khiển, danh sách tướng, 'Sẵn sàng chạy?', vùng Shop, Nâng cao, Nhật ký                                                                               |
+| `ui/selected_panel.py` | Khung 'Tướng đã chọn': chip có ảnh + nút ×, tên gõ tay, Bỏ chọn hết; thu thành một dòng ở bố cục hẹp                                                                          |
+| `ui/champion_view.py`  | Danh sách tướng dạng thẻ ảnh hoặc chữ gọn (model + delegate tự vẽ, gõ tìm kiếm không dựng lại widget)                                                                         |
 | `ui/overlay.py`        | Overlay chọn vùng / đặt 5 điểm click / xem lại trên màn hình thật; MỘT cửa sổ cho mỗi màn hình (đúng DPI từng màn hình), có kính lúp; lưu tọa độ vật lý lấy từ `GetCursorPos` |
-| `ui/theme.py`          | Bảng màu sáng/tối (token) + stylesheet (kể cả nền `QDialog`/`QMessageBox`: không có rule này hộp thoại nền đen); `theme: auto` theo chế độ sáng/tối của Windows |
-| `ui/widgets.py`        | `FlowLayout` (tự xuống dòng), `Switch` (công tắc), `ElidedButton` (chữ dài cắt bằng …)                  |
-| `ui/app.py`            | Điểm vào: khóa một-bản-chạy, log, QApplication                                                        |
+| `ui/theme.py`          | Bảng màu sáng/tối (token) + stylesheet (kể cả nền `QDialog`/`QMessageBox`: không có rule này hộp thoại nền đen); `theme: auto` theo chế độ sáng/tối của Windows               |
+| `ui/widgets.py`        | `FlowLayout` (tự xuống dòng), `Switch` (công tắc), `ElidedButton` (chữ dài cắt bằng …)                                                                                        |
+| `ui/app.py`            | Điểm vào: khóa một-bản-chạy, log, QApplication                                                                                                                                |
 
 Bố cục tự đổi theo bề rộng (ngưỡng 900 px, vùng đệm ±40 px chống nhấp nháy). Chỉ CHUYỂN widget giữa hai bố cục, không dựng
 lại nên kéo cửa sổ không giật. Nguyên tắc: **khung "Chọn tướng cần bắt" luôn được ưu tiên diện tích**.
@@ -357,7 +395,7 @@ loạt ô trúng** và so từng ô với khung đã nhận diện (shop chưa r
   giây; game quay lại foreground thì tự mở chặn (`Game đã ở foreground trở lại`). Tool nhận game theo tên process (các tên đã biết + `game_process_names`) HOẶC lớp cửa sổ
   `RiotWindowClass` (đọc được cả khi Vanguard/quyền Admin chặn việc mở process của game).
 - **Gợi ý tên process:** cửa sổ ở trước không được nhận nhưng tên process có `tft`/`league` thì Nhật ký ghi `Gợi ý: '<exe>' có vẻ
-  là game ... thêm vào game_process_names` (Riot đổi tên client thì chỉ cần thêm tên vào config, không cần sửa code).
+là game ... thêm vào game_process_names` (Riot đổi tên client thì chỉ cần thêm tên vào config, không cần sửa code).
 - **Khung đen:** vùng Shop đen > 5 giây khi game ở foreground → `Cảnh báo: khung chụp vùng Shop ĐEN` (fullscreen độc quyền hoặc sai màn hình).
 - **Chế độ chi tiết** (`verbose_log`, mặc định bật): dòng `Shop: tên1 | tên2 | ...` (★ = mục tiêu) mỗi lần roll (tối đa 400 dòng mỗi
   lần chạy) và `Gần khớp ô N: OCR đọc '...' giống mục tiêu X 78% nhưng KHÔNG mua` để chỉnh ngưỡng tên.
@@ -369,13 +407,13 @@ loạt ô trúng** và so từng ô với khung đã nhận diện (shop chưa r
 Đo thật trên máy thử (vùng 1200x200): chụp bằng `mss` mất **~11 ms mỗi lần bất kể vùng lớn hay nhỏ** (chụp 8x8 vẫn ~8 ms),
 OCR 5 ô ~13 ms, so khớp ảnh 5 ô ~4 ms, chữ ký 5 ô ~1 ms. Từ đó:
 
-| Khâu | Trước | Nay |
-| ---- | ----- | --- |
-| Chụp mỗi vòng và chụp xác nhận trước click | `mss` ~11 ms, xác nhận chụp lại **mỗi ô** | DXGI ~1 ms (`core/capture.py`), xác nhận **một lần** cho cả loạt |
-| Click | chặn luồng quét 30 ms (chờ trả chuột) | luồng click riêng, trả chuột một lần sau cả loạt |
-| OCR | mỗi 50 ms cả 5 ô, chen vào vòng quét | chỉ ô VỪA ĐỔI thẻ (ngay lập tức), ô còn đang ổn định (0,6 s, chữ hiện dần) theo chu kỳ, và quét cả 5 ô mỗi 0,5 s làm lưới an toàn |
-| Nhánh ảnh | chờ OCR xong mới mua | mua ngay sau khi so khớp, trước OCR |
-| Shop đứng yên | xử lý lại mọi khung | khung y hệt khung trước thì bỏ qua chữ ký và so khớp ảnh (CPU giảm khoảng 3 lần trong phép đo) |
+| Khâu                                       | Trước                                     | Nay                                                                                                                               |
+| ------------------------------------------ | ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| Chụp mỗi vòng và chụp xác nhận trước click | `mss` ~11 ms, xác nhận chụp lại **mỗi ô** | DXGI ~1 ms (`core/capture.py`), xác nhận **một lần** cho cả loạt                                                                  |
+| Click                                      | chặn luồng quét 30 ms (chờ trả chuột)     | luồng click riêng, trả chuột một lần sau cả loạt                                                                                  |
+| OCR                                        | mỗi 50 ms cả 5 ô, chen vào vòng quét      | chỉ ô VỪA ĐỔI thẻ (ngay lập tức), ô còn đang ổn định (0,6 s, chữ hiện dần) theo chu kỳ, và quét cả 5 ô mỗi 0,5 s làm lưới an toàn |
+| Nhánh ảnh                                  | chờ OCR xong mới mua                      | mua ngay sau khi so khớp, trước OCR                                                                                               |
+| Shop đứng yên                              | xử lý lại mọi khung                       | khung y hệt khung trước thì bỏ qua chữ ký và so khớp ảnh (CPU giảm khoảng 3 lần trong phép đo)                                    |
 
 **Nhận diện bằng ảnh không chạy được trên client Unreal mới.** Ảnh mẫu Data Dragon (splash cắt giữa) khác hẳn ảnh trên thẻ shop (có
 lớp tộc/hệ chồng lên): đo trên ảnh thật, điểm so khớp đúng tướng chỉ ~0 (Akali −0,15, Rakan 0,05; ngưỡng 0,72), nên mọi lần mua
@@ -396,6 +434,7 @@ kèm kích thước ô; đổi vùng Shop/độ phân giải thì mẫu cũ khô
 đầu. Nhật ký: `Đã học ảnh thẻ X (mẫu n)`, và khi dừng `Ảnh thẻ tự học: ... lượt nhận ra bằng ảnh, OCR xác nhận đúng ... lần`.
 
 **Đường mua nhanh và chính xác** (bỏ/gộp các bước làm chậm hoặc làm lỡ):
+
 - **Di chuột trước** (`buyer.premove_async`): ngay khi nhận diện được ô cần mua, con trỏ đã bay tới ô đó trong lúc tool chụp lại shop để xác
   nhận (~30 ms); xác nhận xong cú nhấn đi ngay, không còn chờ 20 ms sau xác nhận. Đo: nhấn lúc 52 → 31 ms, nhả lúc 82 → 62 ms tính từ lúc nhận
   diện. Cú nhấn cũng sát lúc xác nhận hơn (đỡ lỡ nếu shop roll giữa chừng). Không có lệnh click trong 250 ms thì trả chuột về.
@@ -494,26 +533,26 @@ F8 lần nữa / bấm DỪNG / đóng cửa sổ
 
 ## 8. Bảng tóm tắt: file nào làm gì
 
-| File                    | Chức năng                                     |
-| ----------------------- | --------------------------------------------- |
-| `run.bat`               | Khởi chạy tool trên Windows                   |
-| `main.py`               | Điểm vào mỏng (`--selftest` hoặc mở giao diện) |
-| `core/controller.py`    | Điều phối: chọn tướng, điều kiện chạy, bắt đầu/dừng, preview (không import Qt) |
-| `ui/`                   | Giao diện Qt: cửa sổ chính, danh sách tướng, overlay, theme, hộp thoại nhập Key |
-| `core/license.py`       | Key ký số offline gắn mã máy, hạn nhập 24h, dùng một lần, lưu DPAPI |
-| `core/config.py`        | Đọc/ghi `data/config.json`                    |
-| `core/monitors.py`      | Liệt kê màn hình (pixel vật lý) và tìm màn hình chứa game |
-| `core/profiles.py`      | Bộ vùng Shop + điểm click theo màn hình, dịch chỗ, quy đổi tỉ lệ, chọn bộ gần nhất |
-| `core/champions.py`     | Tải danh sách tướng + ảnh từ Riot API         |
-| `core/scanner.py`       | Quét shop, nhận diện, quyết định mua          |
-| `core/buyer.py`         | Click chuột mua tướng                         |
-| `core/cards.py`         | Tự tìm vị trí 5 thẻ trong khung chụp vùng Shop (nhìn khe phẳng giữa các thẻ) |
-| `core/portraits.py`     | Ảnh thẻ tự học: nhớ ảnh thẻ lần đầu OCR đọc đúng, lần sau nhận ra bằng ảnh (vài ms) |
-| `core/name_matcher.py`  | OCR đọc tên tướng trong shop                  |
-| `core/preview.py`       | Chụp + hiển thị ảnh xem trước vùng shop       |
-| `data/config.json`      | Lưu vùng shop, điểm click, tướng đã chọn      |
-| `data/templates/`       | Ảnh mẫu tướng (tải tự động hoặc upload)       |
-| `data/shop_capture.png` | Ảnh chụp vùng shop SẠCH (tự sinh, xem mục 10) |
+| File                    | Chức năng                                                                                                                 |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `run.bat`               | Khởi chạy tool trên Windows                                                                                               |
+| `main.py`               | Điểm vào mỏng (`--selftest` hoặc mở giao diện)                                                                            |
+| `core/controller.py`    | Điều phối: chọn tướng, điều kiện chạy, bắt đầu/dừng, preview (không import Qt)                                            |
+| `ui/`                   | Giao diện Qt: cửa sổ chính, danh sách tướng, overlay, theme, hộp thoại nhập Key                                           |
+| `core/license.py`       | Key ký số offline (v2) gắn mã máy: hạn nhập, số ngày dùng tính từ lúc kích hoạt, gia hạn cộng dồn, Key thu hồi, lưu DPAPI |
+| `core/config.py`        | Đọc/ghi `data/config.json`                                                                                                |
+| `core/monitors.py`      | Liệt kê màn hình (pixel vật lý) và tìm màn hình chứa game                                                                 |
+| `core/profiles.py`      | Bộ vùng Shop + điểm click theo màn hình, dịch chỗ, quy đổi tỉ lệ, chọn bộ gần nhất                                        |
+| `core/champions.py`     | Tải danh sách tướng + ảnh từ Riot API                                                                                     |
+| `core/scanner.py`       | Quét shop, nhận diện, quyết định mua                                                                                      |
+| `core/buyer.py`         | Click chuột mua tướng                                                                                                     |
+| `core/cards.py`         | Tự tìm vị trí 5 thẻ trong khung chụp vùng Shop (nhìn khe phẳng giữa các thẻ)                                              |
+| `core/portraits.py`     | Ảnh thẻ tự học: nhớ ảnh thẻ lần đầu OCR đọc đúng, lần sau nhận ra bằng ảnh (vài ms)                                       |
+| `core/name_matcher.py`  | OCR đọc tên tướng trong shop                                                                                              |
+| `core/preview.py`       | Chụp + hiển thị ảnh xem trước vùng shop                                                                                   |
+| `data/config.json`      | Lưu vùng shop, điểm click, tướng đã chọn                                                                                  |
+| `data/templates/`       | Ảnh mẫu tướng (tải tự động hoặc upload)                                                                                   |
+| `data/shop_capture.png` | Ảnh chụp vùng shop SẠCH (tự sinh, xem mục 10)                                                                             |
 
 ---
 
@@ -556,44 +595,44 @@ data/
 
 ### Khi nào file trong `data/` được dùng?
 
-| File               | Đọc khi                       | Ghi khi                                               |
-| ------------------ | ----------------------------- | ----------------------------------------------------- |
-| `config.json`      | Mở tool (`load_config_with_notes`)       | Chọn shop, đặt click, F8 bật, upload ảnh, đổi cài đặt |
-| `templates/*.png`  | F8 bật + bật **Bắt theo ảnh** | Lần đầu chọn tướng / upload ảnh                       |
-| `shop_capture.png` | Mở tool / sau cấu hình shop   | Sau "Chọn vùng Shop" hoặc "Làm mới ảnh"               |
+| File               | Đọc khi                            | Ghi khi                                               |
+| ------------------ | ---------------------------------- | ----------------------------------------------------- |
+| `config.json`      | Mở tool (`load_config_with_notes`) | Chọn shop, đặt click, F8 bật, upload ảnh, đổi cài đặt |
+| `templates/*.png`  | F8 bật + bật **Bắt theo ảnh**      | Lần đầu chọn tướng / upload ảnh                       |
+| `shop_capture.png` | Mở tool / sau cấu hình shop        | Sau "Chọn vùng Shop" hoặc "Làm mới ảnh"               |
 
 ### `config.json` lưu những gì?
 
 Mọi key dưới đây đều có trong `DEFAULT_CONFIG` (trừ `coords_version`); `tests/test_build_files.py` bắt nếu thêm key mới
 mà quên ghi vào bảng này.
 
-| Key                                  | Nội dung (mặc định, khoảng hợp lệ)                                                                 |
-| ------------------------------------ | -------------------------------------------------------------------------------------------------- |
-| `shop_region`                        | Tọa độ vùng 5 ô shop `{left, top, width, height}` (pixel vật lý); `null` = chưa chọn                |
-| `slot_centers`                       | 5 điểm click mua tướng `[[x, y], ...]`, phải nằm trong `shop_region`                                |
-| `monitor_profiles`                   | Bộ vùng Shop + 5 điểm click riêng cho từng màn hình: `{khóa màn hình: {name, monitor, shop_region, slot_centers}}` (mặc định `{}`) |
-| `active_monitor`                     | Khóa màn hình mà `shop_region`/`slot_centers` đang áp dụng (`""` = chưa gắn)                      |
-| `coords_version`                     | Hệ tọa độ của hai key trên (hiện là 2 = pixel vật lý). Config cũ không có key này thì xem bên dưới |
-| `selected_champions`                 | Tướng đã tick checkbox                                                                              |
-| `manual_names`                       | Tên tướng gõ tay (cách nhau bằng dấu phẩy hoặc xuống dòng)                                          |
-| `custom_templates`                   | Đường dẫn ảnh upload cho từng tướng (tương đối so với `data/`)                                      |
-| `detect_by_image` / `detect_by_name` | Bật bắt theo ảnh / theo tên (mặc định cả hai bật)                                                   |
-| `match_threshold`                    | Ngưỡng khớp ảnh (0.72; 0.5–0.95)                                                                    |
-| `name_match_threshold`               | Ngưỡng khớp tên OCR (0.80; 0.5–0.95; nên ≥ 0.75)                                                    |
-| `scan_interval_ms`                   | Chu kỳ quét tối thiểu khi bắt theo ảnh (3; 0–100 ms, nhỏ = quét nhanh hơn)                          |
-| `name_scan_interval_ms`              | Chu kỳ quét tối thiểu khi bắt theo tên (50; 0–2000 ms)                                              |
-| `buy_delay_ms`                       | Chờ trước khi click mua (0; 0–2000 ms)                                                              |
-| `buy_cooldown_ms`                    | Nghỉ giữa hai lần mua cùng một ô (90; 0–5000 ms)                                                    |
-| `card_same_corr`                     | Hệ số tương quan để coi hai khung hình là CÙNG một thẻ (0.80; 0.5–0.99); dùng để chặn khung cũ và khóa ô vừa mua |
-| `require_game_foreground`            | Chỉ click khi cửa sổ game đang ở trước (true). Tắt thì mua cả khi đang ở app khác                    |
-| `verbose_log`                        | Nhật ký chi tiết (true): dòng `Shop: ...` mỗi lần roll và `Gần khớp ...`; false = chỉ lỗi, mua và tổng kết |
+| Key                                  | Nội dung (mặc định, khoảng hợp lệ)                                                                                                                                                                  |
+| ------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `shop_region`                        | Tọa độ vùng 5 ô shop `{left, top, width, height}` (pixel vật lý); `null` = chưa chọn                                                                                                                |
+| `slot_centers`                       | 5 điểm click mua tướng `[[x, y], ...]`, phải nằm trong `shop_region`                                                                                                                                |
+| `monitor_profiles`                   | Bộ vùng Shop + 5 điểm click riêng cho từng màn hình: `{khóa màn hình: {name, monitor, shop_region, slot_centers}}` (mặc định `{}`)                                                                  |
+| `active_monitor`                     | Khóa màn hình mà `shop_region`/`slot_centers` đang áp dụng (`""` = chưa gắn)                                                                                                                        |
+| `coords_version`                     | Hệ tọa độ của hai key trên (hiện là 2 = pixel vật lý). Config cũ không có key này thì xem bên dưới                                                                                                  |
+| `selected_champions`                 | Tướng đã tick checkbox                                                                                                                                                                              |
+| `manual_names`                       | Tên tướng gõ tay (cách nhau bằng dấu phẩy hoặc xuống dòng)                                                                                                                                          |
+| `custom_templates`                   | Đường dẫn ảnh upload cho từng tướng (tương đối so với `data/`)                                                                                                                                      |
+| `detect_by_image` / `detect_by_name` | Bật bắt theo ảnh / theo tên (mặc định cả hai bật)                                                                                                                                                   |
+| `match_threshold`                    | Ngưỡng khớp ảnh (0.72; 0.5–0.95)                                                                                                                                                                    |
+| `name_match_threshold`               | Ngưỡng khớp tên OCR (0.80; 0.5–0.95; nên ≥ 0.75)                                                                                                                                                    |
+| `scan_interval_ms`                   | Chu kỳ quét tối thiểu khi bắt theo ảnh (3; 0–100 ms, nhỏ = quét nhanh hơn)                                                                                                                          |
+| `name_scan_interval_ms`              | Chu kỳ quét tối thiểu khi bắt theo tên (50; 0–2000 ms)                                                                                                                                              |
+| `buy_delay_ms`                       | Chờ trước khi click mua (0; 0–2000 ms)                                                                                                                                                              |
+| `buy_cooldown_ms`                    | Nghỉ giữa hai lần mua cùng một ô (90; 0–5000 ms)                                                                                                                                                    |
+| `card_same_corr`                     | Hệ số tương quan để coi hai khung hình là CÙNG một thẻ (0.80; 0.5–0.99); dùng để chặn khung cũ và khóa ô vừa mua                                                                                    |
+| `require_game_foreground`            | Chỉ click khi cửa sổ game đang ở trước (true). Tắt thì mua cả khi đang ở app khác                                                                                                                   |
+| `verbose_log`                        | Nhật ký chi tiết (true): dòng `Shop: ...` mỗi lần roll và `Gần khớp ...`; false = chỉ lỗi, mua và tổng kết                                                                                          |
 | `game_process_names`                 | Tên tiến trình game để kiểm tra ở trên, **cộng thêm** các tên đã biết luôn được nhận: `League of Legends.exe` và `TFTClient-Win64-Shipping.exe` (client TFT mới, Unreal; lớp cửa sổ `UnrealWindow`) |
-| `hotkey_toggle`                      | Phím bật/tắt toàn cục (`f8`); sai thì dùng F8 và báo trong Nhật ký                                  |
-| `roll_key`                           | Phím roll trong game (`d`): bấm thì app quét dày ~0,5 giây; rỗng = tắt; trùng phím bật/tắt thì bỏ qua |
-| `capture_backend`                    | Cách chụp màn hình: `auto` (thử DXGI ~1 ms/khung, tự quay về mss nếu không dùng được) hoặc `mss` (~11 ms) |
-| `champion_locale`                    | Ngôn ngữ danh sách tướng (`vi_VN` mặc định hoặc `en_US`); tên ngôn ngữ kia luôn được khớp OCR       |
-| `season_filter`                      | Các mùa đang lọc trong danh sách tướng, vd `[18, 17]` (mặc định `[]` = tất cả các mùa). Thay cho `show_old_sets` cũ (khóa cũ nếu còn trong file thì bị bỏ qua) |
-| `theme`                              | Giao diện: `auto` (theo chế độ sáng/tối của Windows), `light` hoặc `dark` (mục Nâng cao)             |
+| `hotkey_toggle`                      | Phím bật/tắt toàn cục (`f8`); sai thì dùng F8 và báo trong Nhật ký                                                                                                                                  |
+| `roll_key`                           | Phím roll trong game (`d`): bấm thì app quét dày ~0,5 giây; rỗng = tắt; trùng phím bật/tắt thì bỏ qua                                                                                               |
+| `capture_backend`                    | Cách chụp màn hình: `auto` (thử DXGI ~1 ms/khung, tự quay về mss nếu không dùng được) hoặc `mss` (~11 ms)                                                                                           |
+| `champion_locale`                    | Ngôn ngữ danh sách tướng (`vi_VN` mặc định hoặc `en_US`); tên ngôn ngữ kia luôn được khớp OCR                                                                                                       |
+| `season_filter`                      | Các mùa đang lọc trong danh sách tướng, vd `[18, 17]` (mặc định `[]` = tất cả các mùa). Thay cho `show_old_sets` cũ (khóa cũ nếu còn trong file thì bị bỏ qua)                                      |
+| `theme`                              | Giao diện: `auto` (theo chế độ sáng/tối của Windows), `light` hoặc `dark` (mục Nâng cao)                                                                                                            |
 
 **Config cũ (không có `coords_version`) → phải chọn lại vùng.** Config lưu từ bản cũ có thể chứa tọa độ ở hệ ảo của scale
 125%/150%, vốn lệch so với ảnh chụp và vị trí click. Vì vậy lúc mở, tool xóa `shop_region` và `slot_centers`, ghi

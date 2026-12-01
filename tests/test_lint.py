@@ -18,7 +18,7 @@ pytestmark = pytest.mark.skipif(
 
 def ruff(*args, cwd=ROOT):
     return subprocess.run(
-        [sys.executable, "-m", "ruff", *args], cwd=cwd, capture_output=True, text=True, encoding="utf-8", timeout=120
+        [sys.executable, "-m", "ruff", *args], cwd=cwd, capture_output=True, text=True, encoding="utf-8", timeout=120, stdin=subprocess.DEVNULL
     )
 
 
