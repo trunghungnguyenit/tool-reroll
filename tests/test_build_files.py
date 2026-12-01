@@ -11,6 +11,8 @@ import pytest
 from core import selftest
 
 ROOT = Path(__file__).resolve().parent.parent
+# Chỉ định rõ cả ba luồng chuẩn: nếu để mặc định, subprocess thừa kế tay cầm của console, và tay cầm đó có thể không hợp lệ (WinError 6) khi chạy từ build.bat.
+QUIET = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
 
 
 def _read(name: str) -> str:
@@ -87,7 +89,7 @@ def test_version_files_are_tracked_not_ignored():
     if shutil.which("git") is None:
         pytest.skip("không có git")
     for name in ("VERSION", ".version_hash"):
-        r = subprocess.run(["git", "check-ignore", "-q", name], cwd=ROOT)
+        r = subprocess.run(["git", "check-ignore", "-q", name], cwd=ROOT, **QUIET)
         assert r.returncode == 1, f"{name} đang bị .gitignore bỏ qua"
 
 
@@ -133,7 +135,8 @@ def test_main_handles_selftest_flag_before_starting_the_app():
 
 @pytest.mark.skipif(shutil.which("git") is None or not (ROOT / ".git").exists(), reason="không có git")
 def test_personal_files_are_not_tracked_by_git():
-    out = subprocess.run(["git", "ls-files", "data", "lenh_claude_new.md"], cwd=ROOT, capture_output=True, text=True).stdout
+    out = subprocess.run(["git", "ls-files", "data", "lenh_claude_new.md"], cwd=ROOT, capture_output=True, text=True,
+                         stdin=subprocess.DEVNULL).stdout
     assert out.strip() == "", f"file cá nhân vẫn bị git theo dõi:\n{out}"
 
 

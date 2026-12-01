@@ -392,8 +392,14 @@ class TestRightColumn:
 
     def test_the_three_steps_share_one_row_with_short_labels(self, make_window):
         w = make_window(ready_config(shop_region=None, slot_centers=[]), size=(1280, 720))
+        w.shop_toggle.setChecked(True)
+        w.splitter.setSizes([w.width() - mw.RIGHT_W, mw.RIGHT_W])  # đúng độ rộng cột phải mặc định, không phụ thuộc cách QSplitter chia lúc mở cửa sổ
+        for _ in range(3):  # sự kiện bố cục đăng ra trong lúc xử lý resize/show có thể còn chờ: xử lý hết rồi mới đo (chỉ test này nhạy; đặt ở fixture thì cả bộ test chậm đi nhiều lần)
+            QApplication.processEvents()
         ys = {b.mapTo(w, QPoint(0, 0)).y() for b in (w.region_btn, w.clicks_btn, w.view_btn)}
-        assert len(ys) == 1 and w.region_btn.text() == "①  Vùng Shop" and w.clicks_btn.text() == "②  5 điểm click"
+        sizes = [(b.text(), b.sizeHint().width(), b.width()) for b in (w.region_btn, w.clicks_btn, w.view_btn)]
+        assert len(ys) == 1, f"{sizes} cột phải={w.right_scroll.width()} thẻ={w.shop_card.width()} thân={w.shop_body.width()} cửa sổ={w.width()}"
+        assert w.region_btn.text() == "①  Vùng Shop" and w.clicks_btn.text() == "②  5 điểm click"
         assert w.view_btn.text() == "👁  Xem"
 
     def test_done_steps_show_a_tick(self, make_window):

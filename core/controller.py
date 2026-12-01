@@ -5,7 +5,9 @@ sự kiện qua `notify(event, **data)`.
 Quy ước luồng: mọi phương thức công khai gọi từ luồng giao diện. Việc ở luồng nền (tải danh sách tướng, chuẩn bị, chụp preview,
 callback của scanner) quay về luồng giao diện bằng `post(fn)` do giao diện cung cấp (Qt: signal; test: gọi ngay)."""
 
+import math
 import threading
+import time
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -795,17 +797,36 @@ class AppController:
         self.notify("running_changed", running=False)
 
     # ------------------------------------------------------------------ giấy phép
+    def license_changed(self):
+        """Giao diện vừa nhận một Key hợp lệ (gia hạn hoặc THU HỒI): đang quét mà giấy phép không còn dùng được thì dừng NGAY."""
+        if not self.running:
+            return
+        try:
+            license_check.require_active()
+        except license_check.LicenseError as e:
+            self.log(f"Đã dừng quét: {e}")
+            self.stop()
+            self.notify("dialog", level="error", title="Giấy phép không còn hiệu lực", text=str(e))
+
     def license_summary(self) -> dict:
-        """Thông tin giấy phép để hiện ở mục Nâng cao: ok, key_id, giờ kích hoạt, lý do nếu không hợp lệ (không có chuỗi Key)."""
+        """Thông tin giấy phép để hiện ở mục Nâng cao: ok, key_id, giờ kích hoạt, hạn dùng (expires, days_left),
+        lý do nếu không hợp lệ (không có chuỗi Key)."""
         status = license_check.check_installed()
         activated = ""
         if status.activated_at:
             activated = datetime.fromtimestamp(status.activated_at).strftime("%Y-%m-%d %H:%M")
+        expires, days_left = "", None
+        if status.expires_at is not None:
+            expires = datetime.fromtimestamp(status.expires_at).strftime("%d/%m/%Y")
+            days_left = max(0, math.ceil((status.expires_at - time.time()) / license_check.DAY_S)) if status.ok else 0
         return {
             "ok": status.ok,
             "key_id": status.info.key_id if status.info else "",
             "activated": activated,
             "reason": status.reason,
+            "expires": expires,
+            "days_left": days_left,
+            "expired": status.expired,
         }
 
     def last_speed_shown(self):

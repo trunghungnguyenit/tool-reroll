@@ -136,10 +136,10 @@ class TestProcessExit:
     """Lý do tồn tại của OcrPool: một lần OCR treo không được làm tiến trình kẹt lúc thoát."""
 
     def test_process_exits_even_though_an_ocr_call_never_returns(self):
-        r = subprocess.run([sys.executable, "-I", "-c", STUCK_POOL.format(root=ROOT)], capture_output=True, text=True, timeout=15)
+        r = subprocess.run([sys.executable, "-I", "-c", STUCK_POOL.format(root=ROOT)], capture_output=True, text=True, timeout=15, stdin=subprocess.DEVNULL)
         assert r.returncode == 0 and "main xong" in r.stdout
 
     def test_contrast_threadpoolexecutor_would_hang_the_exit(self):
         """Đối chứng: cùng tình huống với ThreadPoolExecutor làm tiến trình không thoát (đây là lỗi tránh được)."""
         with pytest.raises(subprocess.TimeoutExpired):
-            subprocess.run([sys.executable, "-I", "-c", STUCK_EXECUTOR], capture_output=True, text=True, timeout=2.5)
+            subprocess.run([sys.executable, "-I", "-c", STUCK_EXECUTOR], capture_output=True, text=True, timeout=2.5, stdin=subprocess.DEVNULL)

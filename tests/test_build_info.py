@@ -86,7 +86,7 @@ def test_real_stamp_file_is_importable_through_describe(tmp_path, monkeypatch):
 @pytest.mark.skipif(shutil.which("git") is None, reason="không có git")
 class TestGitCommit:
     def _git(self, cwd, *args):
-        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=cwd, check=True, capture_output=True)
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=cwd, check=True, capture_output=True, stdin=subprocess.DEVNULL)
 
     def test_no_repo_returns_empty(self, tmp_path):
         assert build_info.git_commit(tmp_path) == ""
@@ -306,3 +306,16 @@ def test_stamp_with_version_roundtrip(tmp_path):
     ns = {}
     exec(path.read_text(encoding="utf-8"), ns)
     assert ns["VERSION"] == "1.0.0.4" and ns["BUILD_TIME"] == "2026-11-20 08:16"
+
+
+def test_git_commit_never_inherits_the_console_stdin(tmp_path, monkeypatch):
+    """Tay cầm stdin của console có thể không hợp lệ (WinError 6) khi chạy từ build.bat: git không cần stdin nên không được thừa kế nó."""
+    seen = []
+
+    def fake_run(cmd, **kwargs):
+        seen.append(kwargs)
+        return subprocess.CompletedProcess(cmd, 0, stdout="abc1234\n", stderr="")
+
+    monkeypatch.setattr(build_info.subprocess, "run", fake_run)
+    assert build_info.git_commit(tmp_path).startswith("abc1234")
+    assert seen and all(kw.get("stdin") is subprocess.DEVNULL for kw in seen)

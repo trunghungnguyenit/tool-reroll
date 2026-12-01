@@ -56,6 +56,42 @@ def test_accepted_key_closes_with_accept_and_strips_whitespace(dialog):
     assert dialog.calls == ["AAAA-BBBB"] and dialog.result() == QDialog.DialogCode.Accepted
 
 
+def test_outcome_keeps_the_result_of_a_successful_activation(qtbot):
+    info = object()
+    dlg = ld.LicenseDialog(CODE, lambda text: info)
+    qtbot.addWidget(dlg)
+    assert dlg.outcome is None
+    dlg.key_edit.setPlainText("KEY")
+    dlg.activate_btn.click()
+    assert dlg.outcome is info
+
+
+def test_custom_title_and_intro_for_renewal(qtbot):
+    from PySide6.QtWidgets import QLabel
+
+    dlg = ld.LicenseDialog(CODE, lambda t: None, title="Nhập Key gia hạn", intro="Số ngày được cộng thêm.")
+    qtbot.addWidget(dlg)
+    texts = [x.text() for x in dlg.findChildren(QLabel)]
+    assert "Nhập Key gia hạn" in texts and "Số ngày được cộng thêm." in texts
+    assert not any("24 giờ" in t for t in texts)  # hạn nhập do người bán đặt, không còn cố định 24 giờ
+
+
+def test_in_app_renewal_dialog_does_not_say_quit_and_keeps_the_main_window_title_free(qtbot):
+    from core.single_instance import APP_TITLE
+
+    dlg = ld.LicenseDialog(CODE, lambda t: None, cancel_text="Đóng", window_title="Nhập Key gia hạn")
+    qtbot.addWidget(dlg)
+    assert dlg.quit_btn.text() == "Đóng" and dlg.windowTitle() == "Nhập Key gia hạn" != APP_TITLE
+
+
+def test_default_title_is_unchanged(qtbot):
+    from PySide6.QtWidgets import QLabel
+
+    dlg = ld.LicenseDialog(CODE, lambda t: None)
+    qtbot.addWidget(dlg)
+    assert "Cần Key xác thực" in [x.text() for x in dlg.findChildren(QLabel)]
+
+
 def test_quit_rejects(dialog):
     dialog.quit_btn.click()
     assert dialog.result() == QDialog.DialogCode.Rejected

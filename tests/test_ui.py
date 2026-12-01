@@ -1097,6 +1097,109 @@ class TestLicenseSection:
         assert w.license_state.height() >= w.license_state.heightForWidth(w.license_state.width())  # xuống dòng, không bị cắt
 
 
+    # ---- số ngày dùng và nhập Key gia hạn
+    def timed(self, patch_license, days_left, ok=True, expired=False):
+        import time as _time
+
+        from core import license as lic
+
+        expires = int(_time.time() + days_left * 86400)
+        info = lic.KeyInfo(b"\0" * 16, 1, 2, "4ca1b490fca75c29", version=2, days=30)
+        patch_license["status"] = lic.Status(ok, "Giấy phép đã hết hạn ngày 01/01/2027. Hãy xin Key gia hạn từ người bán." if not ok else "",
+                                             info=info, activated_at=1_800_000_000, expires_at=expires, expired=expired)
+
+    def test_timed_license_shows_days_left(self, make_window, patch_license):
+        self.timed(patch_license, 20)
+        w = make_window({"coords_version": config.COORDS_VERSION, "theme": "light"}, autoload=False)
+        self.open_advanced(w)
+        assert "còn 20 ngày" in w.license_state.text() and "hết hạn" in w.license_state.text()
+        assert theme.LIGHT.ok in w.license_state.styleSheet()
+
+    def test_license_close_to_expiry_uses_warning_color(self, make_window, patch_license):
+        self.timed(patch_license, 3)
+        w = make_window({"coords_version": config.COORDS_VERSION, "theme": "light"}, autoload=False)
+        self.open_advanced(w)
+        assert "còn 3 ngày" in w.license_state.text() and theme.LIGHT.warn in w.license_state.styleSheet()
+
+    def test_perpetual_license_has_no_days_left_text(self, make_window, patch_license):
+        w = make_window({"coords_version": config.COORDS_VERSION, "theme": "light"}, autoload=False)
+        self.open_advanced(w)
+        assert "còn" not in w.license_state.text() and theme.LIGHT.ok in w.license_state.styleSheet()
+
+    def test_expired_license_is_shown_with_reason(self, make_window, patch_license):
+        self.timed(patch_license, -5, ok=False, expired=True)
+        w = make_window({"coords_version": config.COORDS_VERSION, "theme": "light"}, autoload=False)
+        self.open_advanced(w)
+        assert "đã hết hạn" in w.license_state.text() and theme.LIGHT.fail in w.license_state.styleSheet()
+
+    def test_enter_key_button_opens_dialog_and_refreshes(self, make_window, patch_license, monkeypatch):
+        from PySide6.QtWidgets import QDialog
+
+        from core import license as lic
+        from ui import license_dialog as ld
+
+        shown = {}
+
+        def user_pastes_a_key():
+            self.timed(patch_license, 45)  # kích hoạt/gia hạn thành công: giấy phép trên máy giờ còn 45 ngày
+
+        class Fake:
+            def __init__(self, code, activate, notice="", parent=None, title="", intro="", cancel_text="Thoát", window_title=""):
+                shown.update(code=code, activate=activate, title=title, intro=intro, cancel_text=cancel_text, window_title=window_title)
+
+            def exec(self):
+                user_pastes_a_key()
+                return QDialog.DialogCode.Accepted
+
+        monkeypatch.setattr(ld, "LicenseDialog", Fake)
+        monkeypatch.setattr(lic, "machine_code", lambda: "AAAA-BBBB")
+        w = make_window({"coords_version": config.COORDS_VERSION, "theme": "light"}, autoload=False)
+        changed = []
+        monkeypatch.setattr(w.c, "license_changed", lambda: changed.append(True))  # controller dừng quét ngay nếu Key vừa nhập là Key thu hồi
+        self.open_advanced(w)
+        assert "còn" not in w.license_state.text()
+        w.license_key_btn.click()
+        assert changed == [True]
+        assert shown["code"] == "AAAA-BBBB" and shown["activate"] is lic.activate and "gia hạn" in shown["title"].lower()
+        assert shown["cancel_text"] == "Đóng" and shown["window_title"] != ""  # nút không ghi 'Thoát' và tiêu đề không trùng cửa sổ chính
+        assert "còn 45 ngày" in w.license_state.text()  # làm mới ngay sau khi nhập Key
+
+    def test_enter_key_button_cancelled_changes_nothing(self, make_window, patch_license, monkeypatch):
+        from PySide6.QtWidgets import QDialog
+
+        from core import license as lic
+        from ui import license_dialog as ld
+
+        class Fake:
+            def __init__(self, *a, **k):
+                pass
+
+            def exec(self):
+                return QDialog.DialogCode.Rejected
+
+        monkeypatch.setattr(ld, "LicenseDialog", Fake)
+        monkeypatch.setattr(lic, "machine_code", lambda: "AAAA-BBBB")
+        w = make_window({"coords_version": config.COORDS_VERSION, "theme": "light"}, autoload=False)
+        self.open_advanced(w)
+        before = w.license_state.text()
+        w.license_key_btn.click()
+        assert w.license_state.text() == before
+
+    def test_unreadable_machine_id_blocks_enter_key(self, make_window, patch_license, monkeypatch):
+        from core import license as lic
+
+        def boom():
+            raise lic.LicenseError("Không đọc được định danh của máy này")
+
+        monkeypatch.setattr(lic, "machine_code", boom)
+        shown = []
+        monkeypatch.setattr(mw.QMessageBox, "critical", lambda *a: shown.append(a[2]))
+        w = make_window({"coords_version": config.COORDS_VERSION, "theme": "light"}, autoload=False)
+        self.open_advanced(w)
+        w.license_key_btn.click()
+        assert shown and "định danh" in shown[0]
+
+
 # --------------------------------------------------------------------------- ô tên gõ tay: chữ gõ dở không bị đè, ô đủ to
 def _preedit(widget, text):
     QApplication.sendEvent(widget, QInputMethodEvent(text, []))
@@ -1256,6 +1359,21 @@ class TestChampionDetailDialog:
         release.set()
         qtbot.waitUntil(lambda: "Mê Hoặc" in dialog_texts(dialog), timeout=3000)
         assert not any("Đang tải" in t for t in dialog_texts(dialog))
+
+    def test_clear_detaches_old_widgets_immediately(self, qtbot):
+        """Widget cũ phải biến mất NGAY (không chờ deleteLater ở vòng lặp sau), nếu không nhãn 'Đang tải' còn hiện/được tìm thấy sau khi nội dung mới đã vẽ."""
+        from PySide6.QtWidgets import QVBoxLayout, QWidget
+
+        from ui.champion_dialog import _clear
+
+        host = QWidget()
+        qtbot.addWidget(host)
+        layout = QVBoxLayout(host)
+        label = QLabel("Đang tải dữ liệu chi tiết…")
+        layout.addWidget(label)
+        host.show()
+        _clear(layout)
+        assert layout.count() == 0 and host.findChildren(QLabel) == [] and not label.isVisible()
 
     def test_download_error_offers_retry_that_works(self, window, qtbot, monkeypatch):
         monkeypatch.setattr(ctl, "get_details", fake_details(fail=ConnectionError("mất mạng")))

@@ -124,7 +124,7 @@ def describe() -> str:
 def git_commit(root: Path) -> str:
     """Mã commit ngắn của HEAD, thêm '+' nếu còn thay đổi chưa commit; '' nếu không có git."""
     def run(*args):
-        return subprocess.run(["git", *args], cwd=root, capture_output=True, text=True, timeout=15, encoding="utf-8")
+        return subprocess.run(["git", *args], cwd=root, capture_output=True, text=True, timeout=15, encoding="utf-8", stdin=subprocess.DEVNULL)
 
     try:
         head = run("rev-parse", "--short", "HEAD")
