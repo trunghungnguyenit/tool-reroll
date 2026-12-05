@@ -33,7 +33,7 @@ from nacl.signing import SigningKey, VerifyKey
 from core import build_info
 
 # Khóa công khai Ed25519 (base64) của người bán. Khóa riêng KHÔNG nằm trong dự án này.
-PUBLIC_KEY_B64 = "MgdQ8Q1VzveIij/6XaK8GyxNmn2gCm09obPT3ZQX/fs="
+PUBLIC_KEY_B64 = "JeGfdXOdgN7807ZEbVeRVw+RMvwAQA5qX4k+W/qfG9Q="
 
 KEY_VERSION = 2  # định dạng đang cấp (có kiểu Key và số ngày dùng)
 KIND_ACTIVATE = 1  # kích hoạt lần đầu hoặc gia hạn
